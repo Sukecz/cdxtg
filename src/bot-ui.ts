@@ -1,7 +1,8 @@
 import path from "node:path";
 import { InlineKeyboard } from "grammy";
 import type { ModelReasoningEffort } from "@openai/codex-sdk";
-import type { CodexModel, CodexThreadSummary } from "./codex-state.js";
+import type { CodexThreadSummary } from "./codex-state.js";
+import type { CodexModel } from "./codex-status.js";
 import type { StreamMode } from "./streaming.js";
 
 const WORKSPACE_CALLBACK_PREFIX = "workspace:";
@@ -52,14 +53,14 @@ export function resumeKeyboard(threads: readonly CodexThreadSummary[], page = 0,
   return keyboard;
 }
 
-export function modelKeyboard(models: readonly CodexModel[], currentModel?: string, page = 0): InlineKeyboard {
+export function modelKeyboard(models: readonly Pick<CodexModel, "id" | "model" | "displayName">[], currentModel?: string, page = 0): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const pageCount = Math.max(1, Math.ceil(models.length / MODELS_PER_PAGE));
   const safePage = Math.min(Math.max(0, page), pageCount - 1);
   const start = safePage * MODELS_PER_PAGE;
   models.slice(start, start + MODELS_PER_PAGE).forEach((model, offset) => {
     const index = start + offset;
-    const selected = model.slug === currentModel ? " ✓" : "";
+    const selected = model.model === currentModel || model.id === currentModel ? " ✓" : "";
     keyboard.text(`${model.displayName}${selected}`.slice(0, 60), `model:${index}`).row();
   });
   if (pageCount > 1) {
@@ -70,10 +71,10 @@ export function modelKeyboard(models: readonly CodexModel[], currentModel?: stri
   return keyboard;
 }
 
-export function reasoningKeyboard(current?: ModelReasoningEffort): InlineKeyboard {
-  const efforts: ModelReasoningEffort[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+export function reasoningKeyboard(efforts: readonly ModelReasoningEffort[], current?: string): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  efforts.forEach((effort) => {
+  efforts.forEach((effort, index) => {
+    if (index > 0 && index % 4 === 0) keyboard.row();
     keyboard.text(`${effort}${effort === current ? " ✓" : ""}`, `reasoning:${effort}`);
   });
   return keyboard;

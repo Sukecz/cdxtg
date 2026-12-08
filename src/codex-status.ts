@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import pkg from "../package.json" with { type: "json" };
 import type { ModelReasoningEffort } from "@openai/codex-sdk";
+import { isReasoningEffort } from "./config.js";
 
 const STATUS_TIMEOUT_MS = 8_000;
 
@@ -17,10 +18,12 @@ export interface RateLimitSnapshot {
   secondary: RateLimitWindow | null;
 }
 
-interface CodexModel {
+export interface CodexModel {
   id: string;
   model: string;
+  displayName: string;
   defaultReasoningEffort: string;
+  efforts: readonly ModelReasoningEffort[];
   isDefault: boolean;
 }
 
@@ -57,6 +60,11 @@ export async function readCodexRuntimeStatus(options: RuntimeStatusOptions): Pro
   } catch {
     return fallback;
   }
+}
+
+export async function readCodexModelCatalog(workspace: string) {
+  const { models, configModel, configReasoningEffort } = await queryAppServer(workspace, false);
+  return { models, configModel, configReasoningEffort };
 }
 
 export function resolveRuntimeStatus(
@@ -130,7 +138,7 @@ async function queryAppServer(
     let initialized = false;
     let configModel: string | null = null;
     let configReasoningEffort: string | null = null;
-    let models: CodexModel[] = [];
+    const models: CodexModel[] = [];
     let rateLimits: RateLimitSnapshot | null = null;
     const pending = new Set(includeRateLimits ? [2, 3, 4] : [2, 3]);
 
@@ -179,19 +187,22 @@ async function queryAppServer(
       }
 
       if (typeof message.id !== "number" || !pending.has(message.id)) return;
-      pending.delete(message.id);
-
       const result = asRecord(message.result);
       if (message.id === 2) {
         const config = asRecord(result?.config);
         configModel = asNullableString(config?.model);
         configReasoningEffort = asNullableString(config?.model_reasoning_effort);
       } else if (message.id === 3) {
-        models = parseModels(result?.data);
+        models.push(...parseModels(result?.data));
+        if (typeof result?.nextCursor === "string" && result.nextCursor) {
+          send({ id: 3, method: "model/list", params: { limit: 100, includeHidden: false, cursor: result.nextCursor } });
+          return;
+        }
       } else if (message.id === 4) {
         rateLimits = parseRateLimitSnapshot(result?.rateLimits);
       }
 
+      pending.delete(message.id);
       if (pending.size === 0) finish();
     });
 
@@ -213,14 +224,22 @@ function spawnBundledAppServer(): ChildProcessWithoutNullStreams {
   });
 }
 
-function parseModels(value: unknown): CodexModel[] {
+export function parseModels(value: unknown): CodexModel[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
     const model = asRecord(entry);
-    if (!model || typeof model.model !== "string" || typeof model.id !== "string") return [];
+    if (!model || model.hidden === true || typeof model.model !== "string" || typeof model.id !== "string") return [];
+    const efforts = Array.isArray(model.supportedReasoningEfforts)
+      ? model.supportedReasoningEfforts.map((entry) => asRecord(entry)?.reasoningEffort).filter(isReasoningEffort)
+      : [];
+    if (efforts.length === 0 && isReasoningEffort(model.defaultReasoningEffort)) {
+      efforts.push(model.defaultReasoningEffort);
+    }
     return [{
       id: model.id,
       model: model.model,
+      displayName: asNullableString(model.displayName) ?? model.model,
+      efforts: [...new Set(efforts)],
       defaultReasoningEffort: typeof model.defaultReasoningEffort === "string"
         ? model.defaultReasoningEffort
         : "model default",

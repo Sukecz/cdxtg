@@ -25,7 +25,7 @@ Telegram  <->  cdxtg (grammY)  <->  @openai/codex-sdk  <->  Codex CLI  <->  work
 - automatic workspace discovery from local Codex thread history;
 - an inline workspace picker when starting a new session;
 - a paginated `/resume` picker for local Codex sessions from any available workspace;
-- model and reasoning-effort pickers backed by the local Codex model cache;
+- model and reasoning-effort pickers backed by the bundled Codex App Server;
 - compact effective model and available Codex rate-limit reporting in session status;
 - optional background rate-limit reset notifications and MQTT snapshots;
 - safe `read-only`, opt-in `workspace-write`, and confirmed `danger-full-access` modes;
@@ -133,7 +133,7 @@ Every regular text message becomes a Codex prompt.
 | `/workspace` | Open the workspace picker |
 | `/workspace 2` | Switch to the second workspace and start a new session |
 | `/model` | Select a Codex model, then its reasoning effort, in one flow |
-| `/reasoning` | Change only the reasoning effort (`minimal` through `max`, where supported by the model) |
+| `/reasoning` | Change only the reasoning effort using the current model’s supported options |
 | `/stream` | Select `off`, `brief`, or `verbose` streaming |
 | `/mode readonly` | Start a new read-only session |
 | `/mode write` | Start a session that may write inside the workspace |
@@ -163,6 +163,8 @@ Native Codex input requests appear as separate questions even when streaming is 
 
 Changing the workspace or mode starts a fresh Codex session. Extra workspace configuration is hot-reloaded from `telegram.env`, so adding a path does not require a restart.
 
+`/model` and `/reasoning` refresh the visible model catalog through App Server each time they open. Reasoning options come from the selected model, and old picker buttons expire when you open a new picker or restart the bot.
+
 `/new` and `/status` resolve the effective model and reasoning effort through the local Codex app-server protocol. `/status` also shows the rate-limit windows returned for the authenticated Codex account. Older Codex versions and authentication methods that do not expose these fields remain supported; the bot displays a fallback instead of failing the command.
 
 Write mode is available only when `CODEX_ENABLE_WRITE=true`. Full Access additionally requires `CODEX_ENABLE_FULL_ACCESS=true` and an explicit confirmation in Telegram. Full Access maps to Codex `danger-full-access`: it disables the filesystem sandbox and can modify anything accessible to the service user.
@@ -187,7 +189,7 @@ Raw reasoning text is never sent to Telegram. Verbose command output may contain
 | `TELEGRAM_ALLOWED_USER_IDS` | empty | Comma-separated numeric Telegram user IDs; hot-reloaded at runtime |
 | `CODEX_WORKSPACES` | current directory | Optional extra paths merged with workspaces found in Codex history |
 | `CODEX_MODEL` | Codex default | Optional model for new Codex threads |
-| `CODEX_REASONING_EFFORT` | model default | `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` (subject to model support) |
+| `CODEX_REASONING_EFFORT` | model default | `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` (subject to model support) |
 | `CODEX_DEFAULT_MODE` | `read-only` | `read-only`, `workspace-write`, or `danger-full-access` |
 | `CODEX_ENABLE_WRITE` | `false` | Enables switching to write mode; hot-reloaded at runtime |
 | `CODEX_ENABLE_FULL_ACCESS` | `false` | Enables confirmed `/mode full`; hot-reloaded at runtime |

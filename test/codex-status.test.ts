@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatModelSummary, formatNewSessionSummary, formatRateLimits, resolveRuntimeStatus } from "../src/codex-status.js";
+import { formatModelSummary, formatNewSessionSummary, formatRateLimits, parseModels, resolveRuntimeStatus } from "../src/codex-status.js";
 
 describe("Codex status", () => {
   it("resolves the effective configured model and reasoning effort", () => {
@@ -9,13 +9,34 @@ describe("Codex status", () => {
       models: [{
         id: "gpt-example",
         model: "gpt-example",
+        displayName: "Example",
         defaultReasoningEffort: "medium",
+        efforts: ["medium", "high"],
         isDefault: false,
       }],
       rateLimits: null,
     });
 
     expect(formatModelSummary(status)).toBe("gpt-example · high");
+  });
+
+  it("uses visible App Server models and their supported reasoning efforts", () => {
+    const models = parseModels([
+      { id: "hidden", model: "hidden", hidden: true },
+      {
+        id: "new", model: "gpt-example", displayName: "Example", isDefault: true,
+        defaultReasoningEffort: "high",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "high" },
+          { reasoningEffort: "ultra" },
+          { reasoningEffort: "unsupported" },
+        ],
+      },
+    ]);
+    expect(models).toEqual([{
+      id: "new", model: "gpt-example", displayName: "Example", isDefault: true,
+      defaultReasoningEffort: "high", efforts: ["high", "ultra"],
+    }]);
   });
 
   it("uses explicit session settings before Codex configuration", () => {

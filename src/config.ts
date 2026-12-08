@@ -43,6 +43,13 @@ export interface MqttConfig {
 
 export type SafeSandboxMode = Extract<SandboxMode, "read-only" | "workspace-write" | "danger-full-access">;
 export type LogLevel = "debug" | "info" | "warn" | "error";
+export const REASONING_EFFORTS: readonly ModelReasoningEffort[] = [
+  "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+];
+
+export function isReasoningEffort(value: unknown): value is ModelReasoningEffort {
+  return REASONING_EFFORTS.some((effort) => effort === value);
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   let envFile: string | undefined;
@@ -344,10 +351,10 @@ function parseLogLevel(raw: string | undefined): LogLevel {
 function parseReasoningEffort(raw: string | undefined): ModelReasoningEffort | undefined {
   const value = optional(raw);
   if (!value) return undefined;
-  if (!(new Set<string>(["minimal", "low", "medium", "high", "xhigh", "max"])).has(value)) {
-    throw new Error("CODEX_REASONING_EFFORT must be minimal, low, medium, high, xhigh, or max");
+  if (!isReasoningEffort(value)) {
+    throw new Error(`CODEX_REASONING_EFFORT must be one of: ${REASONING_EFFORTS.join(", ")}`);
   }
-  return value as ModelReasoningEffort;
+  return value;
 }
 
 function parseStreamMode(raw: string | undefined): StreamMode {

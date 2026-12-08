@@ -18,8 +18,12 @@ describe("workspace picker", () => {
   });
 
   it("marks selected model and reasoning options", () => {
-    expect(JSON.stringify(modelKeyboard([{ slug: "a", displayName: "Model A" }], "a"))).toContain("Model A ✓");
-    expect(JSON.stringify(reasoningKeyboard("high"))).toContain("high ✓");
+    expect(JSON.stringify(modelKeyboard([{ id: "a", model: "a", displayName: "Model A" }], "a"))).toContain("Model A ✓");
+    const efforts = reasoningKeyboard(["high", "ultra"], "high").inline_keyboard.flat();
+    expect(efforts).toEqual([
+      { text: "high ✓", callback_data: "reasoning:high" },
+      { text: "ultra", callback_data: "reasoning:ultra" },
+    ]);
   });
 
   it("marks the selected streaming mode", () => {

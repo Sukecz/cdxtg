@@ -1,10 +1,9 @@
 import { Bot, GrammyError, HttpError, InlineKeyboard, type Context } from "grammy";
-import type { ModelReasoningEffort } from "@openai/codex-sdk";
-import { createAllowedUserChecker, createBooleanSettingProvider, createWorkspaceProvider, type AppConfig, type SafeSandboxMode } from "./config.js";
+import { createAllowedUserChecker, createBooleanSettingProvider, createWorkspaceProvider, isReasoningEffort, type AppConfig, type SafeSandboxMode } from "./config.js";
 import { fullAccessKeyboard, modelKeyboard, parseResumeCallback, parseResumePageCallback, parseWorkspaceCallback, parseWorkspacePageCallback, reasoningKeyboard, resumeKeyboard, streamModeKeyboard, workspaceKeyboard } from "./bot-ui.js";
-import { listCodexModels, listCodexThreads, listCodexWorkspaces, mergeWorkspaceLists, type CodexThreadSummary } from "./codex-state.js";
+import { listCodexThreads, listCodexWorkspaces, mergeWorkspaceLists, type CodexThreadSummary } from "./codex-state.js";
 import { CodexSession, type QuestionPrompt, type SessionOptions } from "./codex-session.js";
-import { formatModelSummary, formatNewSessionSummary, formatRateLimits, readCodexRuntimeStatus } from "./codex-status.js";
+import { formatModelSummary, formatNewSessionSummary, formatRateLimits, readCodexModelCatalog, readCodexRuntimeStatus, type CodexModel } from "./codex-status.js";
 import { TelegramStreamPresenter } from "./telegram-stream.js";
 import { errorMessage } from "./text.js";
 import type { StreamMode } from "./streaming.js";
@@ -34,7 +33,18 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
   const bot = new Bot(config.telegramBotToken);
   const sessions = new Map<number, CodexSession>();
   const streamModes = new Map<number, StreamMode>();
-  const pendingModels = new Map<number, { slug: string; displayName: string }>();
+  const modelPickers = new Map<number, {
+    messageId: number;
+    workspace: string;
+    models: readonly CodexModel[];
+    currentModel?: string;
+  }>();
+  const reasoningPickers = new Map<number, {
+    messageId: number;
+    workspace: string;
+    model: CodexModel;
+    changeModel: boolean;
+  }>();
   const resumeLists = new Map<number, readonly CodexThreadSummary[]>();
   const isAllowedUser = createAllowedUserChecker(config.allowedUserIds, config.envFile);
   const getConfiguredWorkspaces = createWorkspaceProvider(config.workspaces, config.envFile);
@@ -139,33 +149,43 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
     ].join("\n"));
   });
 
-  bot.command("model", async (ctx) => {
-    const session = getSession(ctx.chat.id);
-    if (session.busy) {
-      await ctx.reply("Cannot change the model while a task is running.");
+  bot.command(["model", "reasoning", "effort"], async (ctx) => {
+    const chatId = ctx.chat.id;
+    const session = getSession(chatId);
+    const info = session.info;
+    if (info.busy) {
+      await ctx.reply("Cannot change the model or reasoning effort while a task is running.");
       return;
     }
-    const models = listCodexModels();
-    if (models.length === 0) {
-      await ctx.reply("No models were found in the local Codex model cache.");
+    modelPickers.delete(chatId);
+    reasoningPickers.delete(chatId);
+    const catalog = await readCodexModelCatalog(info.workspace).catch(() => null);
+    if (!catalog?.models.length) {
+      await ctx.reply("The Codex model catalog is unavailable. Try /model again later.");
       return;
     }
-    pendingModels.delete(ctx.chat.id);
-    await ctx.reply(`Current model: ${session.info.model ?? "Codex default"}\n\nSelect a model for a new session:`, {
-      reply_markup: modelKeyboard(models, session.info.model),
-    });
-  });
 
-  bot.command(["reasoning", "effort"], async (ctx) => {
-    const session = getSession(ctx.chat.id);
-    if (session.busy) {
-      await ctx.reply("Cannot change reasoning effort while a task is running.");
+    const { models, configModel, configReasoningEffort } = catalog;
+    const currentModel = info.model ?? configModel ?? models.find((model) => model.isDefault)?.model;
+    const choosingModel: boolean = ctx.hasCommand("model");
+    if (choosingModel) {
+      const message = await ctx.reply(`Current model: ${currentModel ?? "Codex default"}\n\nSelect a model for a new session:`, {
+        reply_markup: modelKeyboard(models, currentModel),
+      });
+      modelPickers.set(chatId, { messageId: message.message_id, workspace: info.workspace, models, ...(currentModel ? { currentModel } : {}) });
       return;
     }
-    pendingModels.delete(ctx.chat.id);
-    await ctx.reply(`Reasoning effort: ${session.info.reasoningEffort ?? "model default"}\n\nSelect reasoning effort for a new session:`, {
-      reply_markup: reasoningKeyboard(session.info.reasoningEffort),
+
+    const model = models.find((entry) => entry.model === currentModel || entry.id === currentModel);
+    if (!model?.efforts.length) {
+      await ctx.reply("No reasoning options are available for the current model. Use /model to choose another model.");
+      return;
+    }
+    const effort = info.reasoningEffort ?? configReasoningEffort ?? model.defaultReasoningEffort;
+    const message = await ctx.reply(`Reasoning effort: ${effort}\n\nSelect reasoning effort for a new session:`, {
+      reply_markup: reasoningKeyboard(model.efforts, effort),
     });
+    reasoningPickers.set(chatId, { messageId: message.message_id, workspace: info.workspace, model, changeModel: false });
   });
 
   bot.command("stream", async (ctx) => {
@@ -348,58 +368,68 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
     await ctx.editMessageText("Full Access was not enabled.");
   });
 
-  bot.callbackQuery(/^model-page:(\d+)$/, async (ctx) => {
+  bot.callbackQuery(/^(model-page|model):(\d+)$/, async (ctx) => {
     if (!ctx.chat) return;
-    const page = Number(ctx.match[1]);
-    const session = getSession(ctx.chat.id);
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageReplyMarkup({
-      reply_markup: modelKeyboard(listCodexModels(), session.info.model, page),
-    });
+    const chatId = ctx.chat.id;
+    const session = getSession(chatId);
+    const picker = modelPickers.get(chatId);
+    if (!picker || picker.messageId !== ctx.callbackQuery.message?.message_id || picker.workspace !== session.info.workspace) {
+      await ctx.answerCallbackQuery({ text: "This menu has expired. Open /model again.", show_alert: true });
+      return;
+    }
+
+    const index = Number(ctx.match[2]);
+    if (ctx.match[1] === "model-page") {
+      await ctx.answerCallbackQuery();
+      await ctx.editMessageReplyMarkup({ reply_markup: modelKeyboard(picker.models, picker.currentModel, index) });
+      return;
+    }
+
+    const model = picker.models[index];
+    if (session.busy || !model?.efforts.length) {
+      await ctx.answerCallbackQuery({
+        text: session.busy ? "Stop the running task first." : "No reasoning options are available for this model.",
+        show_alert: true,
+      });
+      return;
+    }
+    await ctx.answerCallbackQuery({ text: `Model selected: ${model.displayName}`.slice(0, 200) });
+    await ctx.editMessageText(
+      `Model: ${model.displayName} (${model.model})\n\nNow select reasoning effort:`,
+      { reply_markup: reasoningKeyboard(model.efforts, model.defaultReasoningEffort) },
+    );
+    modelPickers.delete(chatId);
+    reasoningPickers.set(chatId, { messageId: picker.messageId, workspace: picker.workspace, model, changeModel: true });
   });
 
   bot.callbackQuery("model-page:noop", async (ctx) => {
     await ctx.answerCallbackQuery();
   });
 
-  bot.callbackQuery(/^model:(\d+)$/, async (ctx) => {
+  bot.callbackQuery(/^reasoning:([a-z]+)$/, async (ctx) => {
     if (!ctx.chat) return;
-    const model = listCodexModels()[Number(ctx.match[1])];
-    if (!model) {
-      await ctx.answerCallbackQuery({ text: "This model is no longer available.", show_alert: true });
+    const chatId = ctx.chat.id;
+    const session = getSession(chatId);
+    const picker = reasoningPickers.get(chatId);
+    const effort = ctx.match[1];
+    if (!picker || picker.messageId !== ctx.callbackQuery.message?.message_id || picker.workspace !== session.info.workspace
+      || !isReasoningEffort(effort) || !picker.model.efforts.includes(effort)) {
+      await ctx.answerCallbackQuery({ text: "This option has expired. Open /model or /reasoning again.", show_alert: true });
       return;
     }
-    try {
-      pendingModels.set(ctx.chat.id, model);
-      await ctx.answerCallbackQuery({ text: `Model selected: ${model.displayName}` });
-      await ctx.editMessageText(
-        `Model: ${model.displayName} (${model.slug})\n\nNow select reasoning effort:`,
-        { reply_markup: reasoningKeyboard(getSession(ctx.chat.id).info.reasoningEffort) },
-      );
-    } catch (error) {
-      await ctx.answerCallbackQuery({ text: errorMessage(error), show_alert: true });
+    if (session.busy) {
+      await ctx.answerCallbackQuery({ text: "Stop the running task first.", show_alert: true });
+      return;
     }
-  });
-
-  bot.callbackQuery(/^reasoning:(minimal|low|medium|high|xhigh|max)$/, async (ctx) => {
-    if (!ctx.chat) return;
-    const effort = ctx.match[1] as ModelReasoningEffort;
-    try {
-      const pendingModel = pendingModels.get(ctx.chat.id);
-      getSession(ctx.chat.id).reset({
-        ...(pendingModel ? { model: pendingModel.slug } : {}),
-        reasoningEffort: effort,
-      });
-      pendingModels.delete(ctx.chat.id);
-      await ctx.answerCallbackQuery({ text: `Reasoning set to ${effort}` });
-      await ctx.editMessageText([
-        ...(pendingModel ? [`Model: ${pendingModel.displayName} (${pendingModel.slug})`] : []),
-        `Reasoning effort: ${effort}`,
-        "Started a new Codex session.",
-      ].join("\n"));
-    } catch (error) {
-      await ctx.answerCallbackQuery({ text: errorMessage(error), show_alert: true });
-    }
+    const { model, changeModel } = picker;
+    session.reset({ ...(changeModel ? { model: model.model } : {}), reasoningEffort: effort });
+    reasoningPickers.delete(chatId);
+    await ctx.answerCallbackQuery({ text: `Reasoning set to ${effort}` });
+    await ctx.editMessageText([
+      ...(changeModel ? [`Model: ${model.displayName} (${model.model})`] : []),
+      `Reasoning effort: ${effort}`,
+      "Started a new Codex session.",
+    ].join("\n"));
   });
 
   bot.callbackQuery(/^stream:(off|brief|verbose)$/, async (ctx) => {
