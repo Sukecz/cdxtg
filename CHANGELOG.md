@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4 — 2026-12-08
+
+- updated the official Codex SDK and bundled runtime to 0.174.0, restoring GPT-6.2 Sol compatibility with ChatGPT sign-in;
+- refreshed the visible model catalog through Codex App Server whenever the model or reasoning picker opens;
+- offered model-specific reasoning efforts, including `ultra` where supported, and expired stale picker buttons.
+
 ## 1.3 — 2026-10-22
 
 - replaced native Telegram draft previews with one editable message to avoid blocking the send button during active tasks;
