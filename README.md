@@ -8,7 +8,7 @@
 
 <p align="center"><strong>Lightweight, secure control of local Codex through Telegram.</strong></p>
 
-<p align="center">Current release: <strong>1.4</strong> (<code>1.4.0</code> in npm metadata).</p>
+<p align="center">Current release: <strong>1.5</strong> (<code>1.5.0</code> in npm metadata).</p>
 
 `cdxtg` connects a private Telegram bot to Codex running on your computer or server. Start coding tasks, continue conversations, switch workspaces, and stop active tasks from your phone. Your source code and Codex authentication stay on your machine.
 
@@ -20,6 +20,7 @@ Telegram  <->  cdxtg (grammY)  <->  @openai/codex-sdk  <->  Codex CLI  <->  work
 
 - private access through a Telegram user ID allowlist;
 - a separate Codex session for each chat;
+- photos and documents with optional captions in new tasks and follow-ups;
 - progress streaming through one editable Telegram message while keeping chat input available;
 - `off`, `brief`, and `verbose` streaming modes with throttled updates;
 - automatic workspace discovery from local Codex thread history;

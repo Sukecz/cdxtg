@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5 — 2026-12-20
+
+- send Telegram photos, screenshots, and documents up to 20 MiB with an optional caption, including during an active task.
+- send JPEG, PNG, and WebP directly to Codex as image input. Other documents are available to Codex tools by temporary path.
+- remove temporary attachment copies when the task ends or is stopped. Use `/stop` to cancel an active download.
+- update the official Codex SDK and bundled runtime to 0.179.0.
+
 ## 1.4 — 2026-12-08
 
 - updated the official Codex SDK and bundled runtime to 0.174.0, restoring GPT-6.2 Sol compatibility with ChatGPT sign-in;
