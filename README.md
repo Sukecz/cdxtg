@@ -120,7 +120,18 @@ Run `npm run config:check` after editing. For an installed service, apply startu
 
 ## Telegram commands
 
-Every regular text message becomes a Codex prompt.
+Every regular text message becomes a Codex prompt. You can also send a photo or file with an optional caption.
+
+### Photos and documents
+
+Take a photo in Telegram or attach a screenshot and add a caption such as "What does this error mean?" Without a caption, cdxtg asks Codex for a brief description. Send a file during a running task to add context. If Codex is waiting for a question response, answer it with text or a button first.
+
+- JPEG, PNG and WebP images, including pictures sent as files, go directly to Codex as `localImage`. Use a model with image support.
+- Other documents (for example logs, CSV or PDF) are provided by temporary path. Reading them depends on available local tools and sandbox permissions. Send files individually. Telegram delivers album items separately.
+- The limit is 20 MiB per file with a 30-second download timeout. The bridge removes its private temporary copies when the task ends or is stopped. Resend documents for later tasks. Telegram and Codex history may retain content.
+- Only send trusted files, especially in write or full access mode. The bridge never executes uploads, but Codex can use tools to inspect them.
+
+### Command reference
 
 | Command | Description |
 |---|---|
@@ -304,7 +315,6 @@ For production use, prefer a dedicated unprivileged account and repositories wit
 ## Roadmap
 
 - session persistence and restart recovery;
-- image and document input;
 - safe delivery of generated artifacts;
 - optional webhook mode;
 - packaged releases and a guided installer.

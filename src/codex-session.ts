@@ -1,3 +1,4 @@
+import type { PreparedPrompt, Prompt } from "./attachments.js";
 import { randomBytes } from "node:crypto";
 import type { ApprovalMode, ModelReasoningEffort, SandboxMode, ThreadEvent } from "@openai/codex-sdk";
 import { AppServerClient, RpcError, record, type AppServerConnection, type RpcNotification, type RpcRequest } from "./app-server.js";
@@ -26,6 +27,8 @@ interface PendingQuestion {
   result: Deferred<unknown>;
 }
 interface ActiveRun {
+  downloads: AbortController;
+  cleanups: Array<() => Promise<void>>;
   client: AppServerConnection;
   ready: Deferred<void>;
   completion: Deferred<Record<string, unknown>>;
@@ -48,7 +51,20 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 const aborted = (): Error => new DOMException("The task was aborted", "AbortError");
-const input = (text: string) => [{ type: "text", text, text_elements: [] }];
+const input = ({ text, imagePath }: PreparedPrompt) => [
+  { type: "text", text, text_elements: [] },
+  ...(imagePath ? [{ type: "localImage", path: imagePath }] : []),
+];
+
+async function prepare(run: ActiveRun, prompt: Exclude<Prompt, string>): Promise<PreparedPrompt> {
+  const prepared = await prompt(run.downloads.signal);
+  if (run.downloads.signal.aborted) {
+    await prepared.cleanup?.();
+    throw aborted();
+  }
+  if (prepared.cleanup) run.cleanups.push(prepared.cleanup);
+  return prepared;
+}
 
 export class CodexSession {
   private active: ActiveRun | null = null;
@@ -79,6 +95,7 @@ export class CodexSession {
     if (!run) return false;
     if (run.stopping) return true;
     run.stopping = true;
+    run.downloads.abort();
     this.clearQuestion();
     if (run.turnId && !run.ended) {
       void run.client.request("turn/interrupt", { threadId: this.currentThreadId, turnId: run.turnId })
@@ -94,12 +111,14 @@ export class CodexSession {
     return true;
   }
 
-  followUp(prompt: string): Promise<void> {
+  followUp(incoming: Prompt): Promise<void> {
     const run = this.active;
     if (!run) return Promise.reject(new Error("No task is running in this chat."));
     if (run.stopping) return Promise.reject(new Error("The task is stopping. Send your message again once it stops."));
     const delivery = run.tail.then(async () => {
       await run.ready.promise;
+      if (run.stopping) throw aborted();
+      const prompt = typeof incoming === "string" ? { text: incoming } : await prepare(run, incoming);
       if (run.stopping) throw aborted();
       if (run.ended) { await this.startTurn(run, prompt); return; }
       const turnId = run.turnId;
@@ -132,9 +151,10 @@ export class CodexSession {
     }
   }
 
-  async run(prompt: string, onEvent?: (event: ThreadEvent) => void, onQuestion?: (question: QuestionPrompt) => void): Promise<RunResult> {
+  async run(prompt: Prompt, onEvent?: (event: ThreadEvent) => void, onQuestion?: (question: QuestionPrompt) => void): Promise<RunResult> {
     if (this.busy) throw new Error("A task is already running in this chat.");
     const run: ActiveRun = {
+      downloads: new AbortController(), cleanups: [],
       client: this.connect(), ready: deferred(), completion: deferred(), turnId: null,
       ended: true, stopping: false, tail: Promise.resolve(), text: new Map(), answers: new Map(), finishedTurns: new Set(),
       ...(onEvent ? { onEvent } : {}), ...(onQuestion ? { onQuestion } : {}),
@@ -144,6 +164,8 @@ export class CodexSession {
     run.client.onRequest = (request) => this.requestUser(run, request);
     run.client.onFailure = (error) => { run.ready.reject(error); run.completion.reject(error); this.clearQuestion(); };
     try {
+      const prepared = typeof prompt === "string" ? { text: prompt } : await prepare(run, prompt);
+      if (run.stopping) throw aborted();
       await run.client.initialize();
       if (run.stopping) throw aborted();
       const resuming = this.currentThreadId !== null;
@@ -165,7 +187,7 @@ export class CodexSession {
       if (typeof response.reasoningEffort === "string") this.options.reasoningEffort = response.reasoningEffort as ModelReasoningEffort;
       onEvent?.({ type: "thread.started", thread_id: thread.id });
       if (run.stopping) throw aborted();
-      await this.startTurn(run, prompt);
+      await this.startTurn(run, prepared);
       run.ready.resolve();
       while (true) {
         const completion = run.completion;
@@ -191,11 +213,13 @@ export class CodexSession {
       if (run.stopTimer) clearTimeout(run.stopTimer);
       this.clearQuestion();
       run.client.close();
+      run.downloads.abort();
       if (this.active === run) this.active = null;
+      await Promise.all(run.cleanups.map((cleanup) => cleanup().catch(() => console.error("Could not remove a temporary attachment."))));
     }
   }
 
-  private async startTurn(run: ActiveRun, prompt: string): Promise<void> {
+  private async startTurn(run: ActiveRun, prompt: PreparedPrompt): Promise<void> {
     if (run.stopping) throw aborted();
     run.completion = deferred();
     run.ended = false;

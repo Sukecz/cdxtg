@@ -1,3 +1,4 @@
+import { prepareAttachment, type Prompt } from "./attachments.js";
 import { Bot, GrammyError, HttpError, InlineKeyboard, type Context } from "grammy";
 import { createAllowedUserChecker, createBooleanSettingProvider, createWorkspaceProvider, isReasoningEffort, type AppConfig, type SafeSandboxMode } from "./config.js";
 import { fullAccessKeyboard, modelKeyboard, parseResumeCallback, parseResumePageCallback, parseWorkspaceCallback, parseWorkspacePageCallback, reasoningKeyboard, resumeKeyboard, streamModeKeyboard, workspaceKeyboard } from "./bot-ui.js";
@@ -27,7 +28,7 @@ const HELP = `cdxtg commands:
 /stop – stop the running task
 /version – show the cdxtg version
 
-Send any regular text message to give Codex a task. During a task, send a reply or correction to steer the running task. Answer Codex questions with a button or a text message.`;
+Send text, a photo or a document (up to 20 MiB). Use the caption to tell Codex what to do. During a task, send a reply or correction to steer the running task. Answer Codex questions with a button or a text message.`;
 
 export function createBot(config: AppConfig, createSession: (options: SessionOptions) => CodexSession = (options) => new CodexSession(options)): Bot & { stopActiveTurns(): void } {
   const bot = new Bot(config.telegramBotToken);
@@ -484,13 +485,14 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
     }
   });
 
-  const handlePrompt = (ctx: Context, prompt: string): unknown => {
+  const handlePrompt = (ctx: Context, prompt: Prompt): unknown => {
     if (!ctx.chat || !ctx.from) return;
     const session = getSession(ctx.chat.id);
     if (session.busy) {
       try {
         if (session.question) {
           if (owners.get(ctx.chat.id) !== ctx.from.id) return ctx.reply("This question belongs to the user who started the task.");
+          if (typeof prompt !== "string") return ctx.reply("Answer the question with text or a button first, then resend the attachment.");
           const token = session.question.token;
           session.answerQuestion(token, prompt);
           choices.delete(token);
@@ -539,6 +541,10 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
       }
     })().catch((error) => console.error("Could not finish Codex task presentation", errorMessage(error)));
   };
+
+  bot.on(["message:photo", "message:document"], (ctx) => {
+    return handlePrompt(ctx, (signal) => prepareAttachment(ctx.api, config.telegramBotToken, ctx.message, signal)) as Promise<unknown> | undefined;
+  });
 
   bot.on("message:text", (ctx) => {
     const prompt = ctx.message.text.trim();
