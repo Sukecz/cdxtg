@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6 — 2026-12-25
+
+- Telegram now posts progress updates and final replies at the bottom of the chat, so replies stay in order after questions and follow-ups.
+- Use `/stream brief` for completed comments and partial answers, `verbose` for additional tool and plan updates, or `off` to hide progress messages.
+- Send an image without a caption to continue the current task. Codex uses the conversation for context and asks for clarification when needed. Other documents without captions still get a brief description.
+- Updated the Codex SDK and bundled runtime to 0.180.0.
+
 ## 1.5 — 2026-12-20
 
 - send Telegram photos, screenshots, and documents up to 20 MiB with an optional caption, including during an active task.
