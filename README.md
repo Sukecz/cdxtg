@@ -21,7 +21,7 @@ Telegram  <->  cdxtg (grammY)  <->  @openai/codex-sdk  <->  Codex CLI  <->  work
 - private access through a Telegram user ID allowlist;
 - a separate Codex session for each chat;
 - photos and documents with optional captions in new tasks and follow-ups;
-- progress streaming through one editable Telegram message while keeping chat input available;
+- separate progress messages in chronological order;
 - `off`, `brief`, and `verbose` streaming modes with throttled updates;
 - automatic workspace discovery from local Codex thread history;
 - an inline workspace picker when starting a new session;
@@ -125,7 +125,7 @@ Every regular text message becomes a Codex prompt. You can also send a photo or 
 
 ### Photos and documents
 
-Take a photo in Telegram or attach a screenshot and add a caption such as "What does this error mean?" Without a caption, cdxtg asks Codex for a brief description. Send a file during a running task to add context. If Codex is waiting for a question response, answer it with text or a button first.
+Take a photo in Telegram or attach a screenshot and add a caption such as "What does this error mean?" Without a caption, Codex uses the conversation to interpret images and asks for clarification if needed. Other files default to a brief description. Send a file during a running task to add context. If Codex is waiting for a question response, answer it with text or a button first.
 
 - JPEG, PNG and WebP images, including pictures sent as files, go directly to Codex as `localImage`. Use a model with image support.
 - Other documents (for example logs, CSV or PDF) are provided by temporary path. Reading them depends on available local tools and sandbox permissions. Send files individually. Telegram delivers album items separately.
@@ -185,11 +185,12 @@ Write mode is available only when `CODEX_ENABLE_WRITE=true`. Full Access additio
 
 Streaming defaults to `brief` and can be changed per chat with `/stream`:
 
-- `off` keeps only the working placeholder, typing indicator, and final answer;
-- `brief` streams the emerging agent response plus compact command, file, web, tool, and plan status;
-- `verbose` additionally shows the latest bounded tool-output tail and expanded plan.
+- `off` shows typing and the final reply only, apart from questions and controls.
+- `brief` posts completed commentary and partial answers as separate messages.
+- `verbose` also posts occasional tool and plan updates with bounded output.
 
-In all chats, cdxtg edits one ordinary placeholder message for progress and replaces its text with the final answer. Native `sendMessageDraft` previews are deliberately avoided because Telegram clients can block the send button while a draft is active, preventing follow-ups and `/stop`. Updates are coalesced to avoid Telegram flood limits, previews are capped below Telegram's 4096-character limit, and long final answers are split safely.
+Replies appear at the bottom of the chat, including after a question or follow-up. Rapid updates are grouped and long messages are split. No drafts or live text edits are used.
+
 
 Raw reasoning text is never sent to Telegram. Verbose command output may contain data printed by local tools, so use it only in a trusted private chat.
 

@@ -203,7 +203,8 @@ export class CodexSession {
         if (turn.status === "failed") throw new Error(String(record(turn.error).message ?? "Codex turn failed."));
         const messages = [...run.answers.values()];
         const finals = messages.filter((message) => message.phase === "final_answer");
-        const text = (finals.length ? finals : messages).map((message) => message.text).filter(Boolean).join("\n\n");
+        const fallback = messages.filter(({ phase }) => phase !== "commentary" && phase !== "partial_answer");
+        const text = (finals.length ? finals : fallback.length ? fallback : messages).map((message) => message.text).filter(Boolean).join("\n\n");
         return { text, threadId: this.currentThreadId };
       }
     } catch (error) {

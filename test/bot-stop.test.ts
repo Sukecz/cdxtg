@@ -34,6 +34,23 @@ describe("live Telegram task controls", () => {
     expect(calls.some(({ method }) => method === "sendMessageDraft")).toBe(false);
   });
 
+  it("posts progress and the final reply once, below the question response", async () => {
+    const { bot, server, sent, calls } = await setup("brief");
+    server.emit("item/completed", { item: { type: "agentMessage", id: "before", phase: "commentary", text: "First" } });
+    const answer = server.ask();
+    await vi.waitFor(() => expect(sent[1]).toContain("Which target?"));
+    expect(sent[0]).toBe("First");
+    await bot.handleUpdate(message(2, "Custom answer"));
+    await answer;
+    for (const phase of ["commentary", "partial_answer"]) {
+      server.emit("item/completed", { item: { type: "agentMessage", id: phase, phase, text: phase } });
+    }
+    server.complete();
+    await vi.waitFor(() => expect(sent).toContain("Final answer"));
+    expect(sent.slice(2)).toEqual(["Answer received. Codex can continue.", "commentary\n\npartial_answer", "Final answer"]);
+    expect(calls.some(({ method }) => method === "editMessageText")).toBe(false);
+  });
+
   it("processes /stop without waiting for Codex to finish", async () => {
     const { bot, server, sent } = await setup();
     await bot.handleUpdate(message(2, "/stop"));

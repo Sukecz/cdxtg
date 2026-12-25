@@ -513,7 +513,7 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
     let runFinished = false;
     // Return to polling immediately; steering, questions, and /stop remain live.
     const run = session.run(prompt, (event) => presenter.onEvent(event), (question) => {
-      void showQuestion(ctx, question).catch(() => {
+      void presenter.question(() => showQuestion(ctx, question)).catch(() => {
         if (!runFinished) session.stop();
         console.error("Could not display Codex question.");
       });
@@ -527,7 +527,6 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
       typing.unref();
 
       try {
-        await presenter.start();
         await ctx.replyWithChatAction("typing");
         const result = await run;
         await presenter.complete(result.text);

@@ -51,7 +51,8 @@ describe("Telegram attachments", () => {
     const next = await input("turn/steer");
     expect(files).toEqual(["large", "doc"]);
     expect(first[0]?.text).toBe("Read this");
-    expect(next[0]?.text).toContain("describe");
+    expect(next[0]?.text).toContain("context of our conversation");
+    expect(server.request).toHaveBeenCalledWith("turn/steer", expect.objectContaining({ threadId: "thread-1", expectedTurnId: "turn-1" }));
     for (const items of [first, next]) {
       expect(items[1]?.type).toBe("localImage");
       expect(readFileSync(items[1]!.path)).toEqual(png);

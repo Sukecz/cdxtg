@@ -25,6 +25,8 @@ export function previewEvent(notification: RpcNotification, text: Map<string, st
   const completed = method === "item/completed";
   switch (raw.type) {
     case "agentMessage": {
+      // Final and unphased answers are delivered by the session on completion.
+      if (completed && raw.phase !== "commentary" && raw.phase !== "partial_answer") return null;
       const value = String(raw.text ?? text.get(id) ?? "");
       text.set(id, value);
       item = { id, type: "agent_message", text: value };
