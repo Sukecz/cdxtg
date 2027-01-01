@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { listCodexThreads, listCodexWorkspaces, mergeWorkspaceLists } from "../src/codex-state.js";
+import { WorkspaceHistoryBusyError, listCodexThreads, listCodexWorkspaces, mergeWorkspaceLists } from "../src/codex-state.js";
 
 describe("Codex workspace discovery", () => {
-  it("reads unique recent workspaces from the latest Codex state database", () => {
+  it("reads unique recent workspaces from the latest Codex state database", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "cdxtg-state-"));
     const first = path.join(root, "first");
     const second = path.join(root, "second");
@@ -19,7 +19,25 @@ describe("Codex workspace discovery", () => {
       insert.run(first, 0, 1);
       insert.run(second, 0, 3);
       insert.run(first, 0, 2);
-      expect(listCodexWorkspaces(root)).toEqual([second, first]);
+      expect(await listCodexWorkspaces(root)).toEqual([second, first]);
+    } finally {
+      database.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("retries a temporary lock and reports a persistent lock instead of an empty picker", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "cdxtg-lock-"));
+    const database = new DatabaseSync(path.join(root, "state_1.sqlite"));
+    try {
+      database.exec("CREATE TABLE threads (cwd TEXT, archived INTEGER, updated_at INTEGER)");
+      database.prepare("INSERT INTO threads VALUES (?, 0, 1)").run(root);
+      database.exec("BEGIN EXCLUSIVE");
+      const pending = listCodexWorkspaces(root);
+      database.exec("ROLLBACK");
+      expect(await pending).toEqual([root]);
+      database.exec("BEGIN EXCLUSIVE");
+      await expect(listCodexWorkspaces(root)).rejects.toBeInstanceOf(WorkspaceHistoryBusyError);
     } finally {
       database.close();
       rmSync(root, { recursive: true, force: true });

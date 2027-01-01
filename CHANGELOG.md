@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7 — 2027-01-01
+
+- Fixed missing projects in `/new` and `/workspace` when Codex temporarily locks its history database. The bot retries automatically and asks you to try again if the lock persists.
+
 ## 1.6 — 2026-12-25
 
 - Telegram now posts progress updates and final replies at the bottom of the chat, so replies stay in order after questions and follow-ups.

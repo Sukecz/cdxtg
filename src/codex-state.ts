@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -77,7 +78,21 @@ export function listCodexThreads(codexDir = defaultCodexDir(), limit = 100): Cod
   }
 }
 
-export function listCodexWorkspaces(codexDir = defaultCodexDir()): string[] {
+export class WorkspaceHistoryBusyError extends Error {}
+
+export async function listCodexWorkspaces(codexDir = defaultCodexDir()): Promise<string[]> {
+  for (const wait of [0, 50, 150, 300, 500]) {
+    if (wait) await delay(wait);
+    try {
+      return readWorkspaces(codexDir);
+    } catch (error) {
+      if (!(error instanceof WorkspaceHistoryBusyError)) throw error;
+    }
+  }
+  throw new WorkspaceHistoryBusyError("Codex history is busy. Please try again in a moment.");
+}
+
+function readWorkspaces(codexDir: string | null): string[] {
   if (!codexDir || !existsSync(codexDir)) return [];
   const databasePath = findLatestStateDatabase(codexDir);
   if (!databasePath) return [];
@@ -96,6 +111,11 @@ export function listCodexWorkspaces(codexDir = defaultCodexDir()): string[] {
 
     return mergeWorkspaceLists(rows.map((row) => typeof row.cwd === "string" ? row.cwd : ""));
   } catch (error) {
+    if (error instanceof Error && "errcode" in error && typeof error.errcode === "number") {
+      // SQLite extended result codes retain BUSY or LOCKED in the low byte.
+      const code = error.errcode & 0xff;
+      if (code === 5 || code === 6) throw new WorkspaceHistoryBusyError();
+    }
     console.warn(`Could not read Codex workspace history: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   } finally {

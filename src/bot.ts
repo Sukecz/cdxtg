@@ -2,7 +2,7 @@ import { prepareAttachment, type Prompt } from "./attachments.js";
 import { Bot, GrammyError, HttpError, InlineKeyboard, type Context } from "grammy";
 import { createAllowedUserChecker, createBooleanSettingProvider, createWorkspaceProvider, isReasoningEffort, type AppConfig, type SafeSandboxMode } from "./config.js";
 import { fullAccessKeyboard, modelKeyboard, parseResumeCallback, parseResumePageCallback, parseWorkspaceCallback, parseWorkspacePageCallback, reasoningKeyboard, resumeKeyboard, streamModeKeyboard, workspaceKeyboard } from "./bot-ui.js";
-import { listCodexThreads, listCodexWorkspaces, mergeWorkspaceLists, type CodexThreadSummary } from "./codex-state.js";
+import { WorkspaceHistoryBusyError, listCodexThreads, listCodexWorkspaces, mergeWorkspaceLists, type CodexThreadSummary } from "./codex-state.js";
 import { CodexSession, type QuestionPrompt, type SessionOptions } from "./codex-session.js";
 import { formatModelSummary, formatNewSessionSummary, formatRateLimits, readCodexModelCatalog, readCodexRuntimeStatus, type CodexModel } from "./codex-status.js";
 import { TelegramStreamPresenter } from "./telegram-stream.js";
@@ -49,9 +49,9 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
   const resumeLists = new Map<number, readonly CodexThreadSummary[]>();
   const isAllowedUser = createAllowedUserChecker(config.allowedUserIds, config.envFile);
   const getConfiguredWorkspaces = createWorkspaceProvider(config.workspaces, config.envFile);
-  const getWorkspaces = (): readonly string[] => mergeWorkspaceLists(
+  const getWorkspaces = async (): Promise<readonly string[]> => mergeWorkspaceLists(
     getConfiguredWorkspaces(),
-    listCodexWorkspaces(),
+    await listCodexWorkspaces(),
   );
   const isWriteEnabled = createBooleanSettingProvider("CODEX_ENABLE_WRITE", config.enableWrite, config.envFile);
   const isFullAccessEnabled = createBooleanSettingProvider("CODEX_ENABLE_FULL_ACCESS", config.enableFullAccess, config.envFile);
@@ -61,7 +61,7 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
     let session = sessions.get(chatId);
     if (!session) {
       session = createSession({
-        workspace: getWorkspaces()[0]!,
+        workspace: getConfiguredWorkspaces()[0]!,
         mode: config.defaultMode,
         approvalPolicy: config.approvalPolicy,
         ...(config.model ? { model: config.model } : {}),
@@ -84,7 +84,13 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
       await ctx.reply(`Access denied. Your Telegram user ID is ${id}. Add it locally to TELEGRAM_ALLOWED_USER_IDS.`);
       return;
     }
-    await next();
+    try {
+      await next();
+    } catch (error) {
+      if (!(error instanceof WorkspaceHistoryBusyError)) throw error;
+      if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: error.message, show_alert: true });
+      else await ctx.reply(error.message);
+    }
   });
 
   bot.command("id", async (ctx) => {
@@ -107,7 +113,7 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
       ...(info.reasoningEffort ? { reasoningEffort: info.reasoningEffort } : {}),
     });
     await ctx.reply(`Model: ${formatModelSummary(runtime)}\n\nChoose a workspace for the new Codex session:`, {
-      reply_markup: workspaceKeyboard(getWorkspaces()),
+      reply_markup: workspaceKeyboard(await getWorkspaces()),
     });
   });
 
@@ -205,7 +211,7 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
   bot.command("workspace", async (ctx) => {
     const raw = ctx.match.trim();
     const session = getSession(ctx.chat.id);
-    const workspaces = getWorkspaces();
+    const workspaces = await getWorkspaces();
     if (!raw) {
       await ctx.reply("Choose a workspace:", {
         reply_markup: workspaceKeyboard(workspaces),
@@ -236,8 +242,9 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
     }
     const page = parseWorkspacePageCallback(ctx.callbackQuery.data);
     if (page !== null) {
+      const workspaces = await getWorkspaces();
       await ctx.answerCallbackQuery();
-      await ctx.editMessageReplyMarkup({ reply_markup: workspaceKeyboard(getWorkspaces(), page) });
+      await ctx.editMessageReplyMarkup({ reply_markup: workspaceKeyboard(workspaces, page) });
       return;
     }
     const index = parseWorkspaceCallback(ctx.callbackQuery.data);
@@ -246,7 +253,7 @@ export function createBot(config: AppConfig, createSession: (options: SessionOpt
       await ctx.answerCallbackQuery({ text: "This picker is not attached to a chat.", show_alert: true });
       return;
     }
-    const workspace = getWorkspaces()[index];
+    const workspace = (await getWorkspaces())[index];
     if (!workspace) {
       await ctx.answerCallbackQuery({ text: "This workspace is no longer available.", show_alert: true });
       return;

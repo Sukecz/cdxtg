@@ -8,7 +8,7 @@
 
 <p align="center"><strong>Lightweight, secure control of local Codex through Telegram.</strong></p>
 
-<p align="center">Current release: <strong>1.6</strong> (<code>1.6.0</code> in npm metadata).</p>
+<p align="center">Current release: <strong>1.7</strong> (<code>1.7.0</code> in npm metadata).</p>
 
 `cdxtg` connects a private Telegram bot to Codex running on your computer or server. Start coding tasks, continue conversations, switch workspaces, and stop active tasks from your phone. Your source code and Codex authentication stay on your machine.
 
@@ -161,7 +161,7 @@ Run the tests, explain the failures, and propose a fix.
 Add form validation and verify it with a test.
 ```
 
-`/new` and `/workspace` display a paginated inline picker. Like TeleCodex, cdxtg reads unique active workspace paths from the latest local `~/.codex/state_*.sqlite` database. Explicit `CODEX_WORKSPACES` entries are merged into this list. Missing and duplicate paths are removed automatically.
+`/new` and `/workspace` display a paginated inline picker. Like TeleCodex, cdxtg reads unique active workspace paths from the latest local `~/.codex/state_*.sqlite` database. Explicit `CODEX_WORKSPACES` entries are merged into this list. Missing and duplicate paths are removed automatically. If the history database is locked, cdxtg retries for about one second. If it stays locked, the bot asks you to try again instead of showing an incomplete list.
 
 `/resume` displays recent non-archived sessions across all workspaces in the same local Codex home. Selecting one restores its original existing workspace and continues it through the official App Server protocol. Sessions created by cdxtg, Codex CLI, and other local Codex clients are eligible. Stale session files and missing workspace paths are ignored, and Telegram never supplies a path or thread ID directly.
 
